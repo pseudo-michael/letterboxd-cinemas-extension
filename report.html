@@ -3,13 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Watchlist at London cinemas</title>
+<title>Watchlist: cinemas and streaming</title>
 <link rel="stylesheet" href="report.css">
 </head>
 <body>
 <main>
 <header>
   <p class="eyebrow" id="eyebrow">London cinemas</p>
+  <nav class="tabs" id="tabs" hidden>
+    <a href="#" id="tab-cinemas">In cinemas<span class="n" id="n-cinemas"></span></a>
+    <a href="#streaming" id="tab-streaming">Streaming<span class="n" id="n-streaming"></span></a>
+  </nav>
+  <div id="cinema-head">
   <h1 id="headline">Finding your films&hellip;</h1>
   <p class="meta" id="meta"></p>
   <div class="filters" id="filters" hidden>
@@ -18,6 +23,15 @@
     <button type="button" class="btn" id="choose-venues">Choose cinemas&hellip;</button>
     <button type="button" class="btn" id="reset-ticks" hidden></button>
     <button type="button" class="btn quiet" id="refresh">Refresh listings</button>
+  </div>
+  </div>
+  <div id="stream-head" hidden>
+    <h1 id="stream-headline">Checking Netflix and Prime Video&hellip;</h1>
+    <p class="meta" id="stream-meta"></p>
+    <div class="filters" id="stream-filters" hidden>
+      <label><input type="checkbox" id="stream-netflix" checked> Netflix</label>
+      <label><input type="checkbox" id="stream-prime" checked> Prime Video</label>
+    </div>
   </div>
 </header>
 
@@ -28,10 +42,14 @@
 </div>
 <p class="warning" id="warning" hidden></p>
 <div id="results"></div>
+<div id="streaming" hidden></div>
 
 <footer>Listings from <a href="https://clusterflick.com" target="_blank" rel="noopener">Clusterflick</a>.
 Matches marked <span class="badge possible">Possible match</span> come from title similarity rather than
-an exact match; hover them for the reasoning. Always check the cinema's own site before travelling.</footer>
+an exact match; hover them for the reasoning. Always check the cinema's own site before travelling.<br>
+Streaming availability is from <a href="https://www.justwatch.com" target="_blank" rel="noopener">JustWatch</a>, via
+<a href="https://www.themoviedb.org" target="_blank" rel="noopener">TMDB</a>. This product uses the TMDB API but is not
+endorsed or certified by TMDB.</footer>
 </main>
 
 <dialog id="venue-dialog">

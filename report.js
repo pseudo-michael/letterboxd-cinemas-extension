@@ -1,11 +1,12 @@
 // The report page: reads the watchlist from the Letterboxd tab, loads London listings,
 // matches them, and shows the result with filters.
 
-import { loadDataset } from "./lib/dataset.js";
+import { loadDataset, loadStreaming } from "./lib/dataset.js";
 import { londonYear } from "./lib/dates.js";
 import { extractListings, venuesWithListings } from "./lib/listings.js";
 import { findMatches } from "./lib/matching.js";
-import { escapeHtml, newReleaseCutoff, renderResults } from "./lib/render.js";
+import { escapeHtml, newReleaseCutoff, renderResults, renderStreaming } from "./lib/render.js";
+import { confirmIds, matchStreaming, SERVICES, streamingCandidates } from "./lib/streaming.js";
 import { fetchWatchlistPage, readWatchlist } from "./lib/watchlist.js";
 
 const $ = (id) => document.getElementById(id);
@@ -20,6 +21,10 @@ let favourites = new Set();
 let filters = { fav: false, old: false };
 let venues = []; // [{id, name, films}] for the venue picker
 let watchlistSize = 0;
+let cinemaEyebrow = "London cinemas";
+let cinemaWarning = "";
+let streamFilters = { netflix: true, prime: true };
+let streamingRun = 0; // so a slow earlier load can't overwrite a newer one
 let view = null; // the film being looked at on its own (like "f12"), or null for the overview
 let unticked = new Set(); // films hidden via their checkbox, by stable key; kept between refreshes
 
@@ -93,10 +98,13 @@ async function run({ refresh }) {
   showControls("none");
   $("refresh").disabled = true;
   $("results").replaceChildren();
-  $("warning").hidden = true;
+  cinemaWarning = "";
+  showTab();
 
   const { watchlist, note } = await getWatchlist();
   watchlistSize = watchlist.films.length;
+  $("tabs").hidden = false;
+  showStreaming(watchlist, refresh); // alongside the listings, so neither waits for the other
 
   setStatus("Getting the London listings…", { fraction: 0 });
   const { dataset, warning } = await loadDataset({
@@ -123,13 +131,13 @@ async function run({ refresh }) {
   venues = venuesWithListings(dataset, listings).map((v) => ({ ...v, films: filmsByVenue.get(v.id)?.size ?? 0 }));
 
   const films = new Set(matches.map((m) => m.film)).size;
-  $("eyebrow").textContent = `London · ${plural(venues.length, "cinema")} checked`;
+  cinemaEyebrow = `London · ${plural(venues.length, "cinema")} checked`;
+  $("n-cinemas").textContent = films;
   $("results").innerHTML = renderResults(matches, now);
   $("status").hidden = true;
 
-  const warnings = [note, warning].filter(Boolean);
-  $("warning").textContent = warnings.join(" ");
-  $("warning").hidden = !warnings.length;
+  cinemaWarning = [note, warning].filter(Boolean).join(" ");
+  showTab();
 
   const updated = dataset.generatedAt ? ` · listings updated ${new Date(dataset.generatedAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : "";
   $("meta").innerHTML = `${escapeHtml(watchlist.user)}'s watchlist (${plural(watchlist.films.length, "film")})`
@@ -154,6 +162,86 @@ async function start(options) {
   } catch (e) {
     showError(e);
   }
+}
+
+// ---------------------------------------------------------------------------------------
+// Streaming tab
+
+async function showStreaming(watchlist, refresh) {
+  const run = ++streamingRun;
+  $("stream-headline").textContent = "Checking Netflix and Prime Video…";
+  $("stream-meta").textContent = "";
+  $("stream-filters").hidden = true;
+  $("streaming").replaceChildren();
+  $("n-streaming").textContent = "";
+  try {
+    const { catalogue, warning } = await loadStreaming({ refresh });
+    if (run !== streamingRun) return;
+    const ids = await confirmStreamingIds(watchlist.films, catalogue, run);
+    if (run !== streamingRun) return;
+    const matches = matchStreaming(watchlist.films, catalogue, ids);
+    $("streaming").innerHTML = renderStreaming(matches);
+    $("n-streaming").textContent = matches.length;
+    const updated = new Date(catalogue.generatedAt);
+    const stale = Date.now() - updated > 3 * 24 * 60 * 60 * 1000;
+    $("stream-meta").textContent = `Included with a UK subscription, not rent or buy · list updated `
+      + updated.toLocaleDateString("en-GB", { day: "numeric", month: "short" })
+      + (stale ? " (getting old, so check before relying on it)" : "")
+      + (warning ? ` · ${warning}` : "");
+    $("stream-filters").hidden = !matches.length;
+    applyStreamFilters();
+  } catch (e) {
+    if (run !== streamingRun) return;
+    console.error(e);
+    $("stream-headline").textContent = "Streaming isn't available";
+    $("stream-meta").textContent = e.message;
+  }
+}
+
+/** Reads each candidate's exact TMDB id from its Letterboxd page. Needed once per film, then saved. */
+async function confirmStreamingIds(films, catalogue, run) {
+  const { tmdbIds = {} } = await chrome.storage.local.get("tmdbIds");
+  const urls = streamingCandidates(films, catalogue).map((c) => c.film.url);
+  const fetchText = async (url) => {
+    const res = await fetch(url, { credentials: "include" });
+    if (!res.ok) throw new Error(`Letterboxd answered ${res.status}`);
+    return res.text();
+  };
+  await confirmIds(urls, tmdbIds, fetchText, (done, total) => {
+    if (run !== streamingRun) return;
+    $("stream-meta").textContent = `Checking these are the right films… ${done} of ${total}. Only needed once per film.`;
+    if (done % 10 === 0) chrome.storage.local.set({ tmdbIds }); // keep progress if the tab is closed
+  });
+  await chrome.storage.local.set({ tmdbIds });
+  return tmdbIds;
+}
+
+function applyStreamFilters() {
+  const cards = [...document.querySelectorAll(".stream-card")];
+  let shown = 0;
+  for (const card of cards) {
+    card.hidden = !card.dataset.services.split(" ").some((key) => streamFilters[key]);
+    if (!card.hidden) shown++;
+  }
+  const chosen = SERVICES.filter((s) => streamFilters[s.key]).map((s) => s.label);
+  $("stream-headline").textContent = `${shown} of your ${watchlistSize} watchlist films ${shown === 1 ? "is" : "are"} on `
+    + (chosen.join(" or ") || "the services you've ticked");
+  const empty = $("stream-empty");
+  if (empty) empty.hidden = chosen.length > 0;
+  for (const s of SERVICES) $(`stream-${s.key}`).checked = streamFilters[s.key];
+}
+
+/** Shows the tab named by the URL, so the browser's back button moves between them. */
+function showTab() {
+  const streaming = location.hash === "#streaming";
+  $("cinema-head").hidden = $("results").hidden = streaming;
+  $("stream-head").hidden = $("streaming").hidden = !streaming;
+  $("warning").textContent = cinemaWarning;
+  $("warning").hidden = streaming || !cinemaWarning;
+  $("eyebrow").textContent = streaming ? "UK streaming" : cinemaEyebrow;
+  $("tab-cinemas").toggleAttribute("aria-current", false);
+  $("tab-streaming").toggleAttribute("aria-current", false);
+  $(streaming ? "tab-streaming" : "tab-cinemas").setAttribute("aria-current", "page");
 }
 
 // ---------------------------------------------------------------------------------------
@@ -254,13 +342,15 @@ function viewFromHash() {
 
 // Opening a film changes the URL hash, so the browser's back button returns to the overview.
 window.addEventListener("hashchange", () => {
+  showTab();
+  if (location.hash === "#streaming") window.scrollTo(0, 0);
   const next = viewFromHash();
   if (next === view) return;
   const left = view;
   view = next;
   applyFilters();
   if (view) window.scrollTo(0, 0);
-  else {
+  else if (location.hash !== "#streaming") {
     const card = left && document.querySelector(`.film[data-film="${left}"]`);
     if (card && !card.hidden) card.scrollIntoView({ block: "center" });
   }
@@ -318,6 +408,14 @@ function setupControls() {
   });
   $("refresh").addEventListener("click", () => start({ refresh: true }));
 
+  for (const { key } of SERVICES) {
+    $(`stream-${key}`).addEventListener("change", (e) => {
+      streamFilters[key] = e.target.checked;
+      chrome.storage.local.set({ streamFilters });
+      applyStreamFilters();
+    });
+  }
+
   $("venue-search").addEventListener("input", (e) => {
     const query = e.target.value.trim().toLowerCase();
     for (const item of $("venue-list").children) item.hidden = Boolean(query) && !item.dataset.name.includes(query);
@@ -338,7 +436,8 @@ function setupControls() {
 
 // ---------------------------------------------------------------------------------------
 
-const stored = await chrome.storage.local.get(["favouriteVenues", "filters", "untickedFilms"]);
+const stored = await chrome.storage.local.get(["favouriteVenues", "filters", "untickedFilms", "streamFilters"]);
+streamFilters = { ...streamFilters, ...stored.streamFilters };
 favourites = new Set(stored.favouriteVenues ?? []);
 unticked = new Set(stored.untickedFilms ?? []);
 filters = { fav: false, old: false, ...stored.filters };

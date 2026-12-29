@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Watchlist at London Cinemas",
-  "version": "0.3.0",
-  "description": "Click it on your Letterboxd watchlist to see which of your films are showing at London cinemas, and when.",
+  "version": "0.4.0",
+  "description": "See which films on your Letterboxd watchlist are showing at London cinemas, or are on Netflix or Prime Video in the UK.",
   "minimum_chrome_version": "111",
   "action": {
     "default_title": "Watchlist at London Cinemas",
