@@ -99,7 +99,7 @@ export async function buildCatalogue(get, { minFilms = 1000, sampleSize = 40, ra
     const found = await discoverAll(get, {
       watch_region: "GB",
       with_watch_providers: service.ids.join("|"),
-      language: "en-GB",
+      language: "en-US", // Letterboxd shows US titles, so match on those
       include_adult: "false",
       sort_by: "primary_release_date.desc",
     });
